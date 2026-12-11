@@ -1,0 +1,62 @@
+name: Package and Release Addon
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (package zip and verify contents without uploading)'
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate .pkgmeta
+        shell: python
+        run: |
+          from pathlib import Path
+
+          lines = [
+              "package-as: ForeverCraftingHelper",
+              "",
+              "manual-changelog:",
+              "  filename: CHANGELOG.md",
+              "  markup-type: markdown",
+              "",
+              "ignore:",
+              "  - .git",
+              "  - .github",
+              "  - .gitignore",
+              "  - .curseignore",
+              "  - .pkgmeta",
+          ]
+          pkgmeta = "\n".join(lines) + "\n"
+          Path(".pkgmeta").write_text(pkgmeta, encoding="utf-8")
+          print("Generated .pkgmeta:\n" + pkgmeta)
+
+      - name: Run WoW Addon Packager
+        uses: BigWigsMods/packager@v2
+        with:
+          args: ${{ inputs.dry_run && '-d' || '' }}
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+
+      - name: Verify Packaged Zip (Dry Run)
+        if: inputs.dry_run
+        run: |
+          ls -la .release/
+          unzip -l .release/*.zip

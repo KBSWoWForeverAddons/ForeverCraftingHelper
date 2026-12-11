@@ -3,6 +3,7 @@
 ## Notes: Add checkboxes to crafting windows to queue multiple recipes, view a live reagent shopping list (minus bags and bank), scan the AH, and compare bolts vs raw cloth.
 ## Author: ForeverCraftingHelper
 ## Version: 1.1.0
+## X-Curse-Project-ID: 1866935
 ## IconTexture: Interface\AddOns\ForeverCraftingHelper\Icon
 ## OptionalDeps: Auctionator
 ## SavedVariables: ForeverCraftingHelperDB
