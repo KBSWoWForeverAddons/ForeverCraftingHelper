@@ -1,0 +1,13 @@
+## Interface: 11504, 11505, 11506, 11507, 11508, 11509, 16000, 16001
+## Title: Forever Crafting Helper
+## Notes: Add checkboxes to crafting windows to queue multiple recipes, view a live reagent shopping list (minus bags and bank), scan the AH, and compare bolts vs raw cloth.
+## Author: ForeverCraftingHelper
+## Version: 1.1.0
+## IconTexture: Interface\AddOns\ForeverCraftingHelper\Icon
+## OptionalDeps: Auctionator
+## SavedVariables: ForeverCraftingHelperDB
+## SavedVariablesPerCharacter: ForeverCraftingHelperCharDB
+
+Core.lua
+Market.lua
+UI.lua
