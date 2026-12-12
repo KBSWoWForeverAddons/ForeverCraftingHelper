@@ -111,6 +111,57 @@ function FCH.UpdateLayout()
     panel.queueBox:SetHeight(queueH)
 end
 
+-- Create a compact numeric EditBox for entering craft quantities directly
+local function CreateQtyBox(parent, width, height, onCommit)
+    local box = CreateFrame("EditBox", nil, parent, BACKDROP_TEMPLATE)
+    box:SetSize(width, height)
+    box:SetAutoFocus(false)
+    box:SetNumeric(true)
+    box:SetMaxLetters(4)
+    box:SetFontObject("GameFontHighlightSmall")
+    box:SetJustifyH("CENTER")
+    box:SetTextInsets(2, 2, 0, 0)
+    if box.SetBackdrop then
+        box:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            edgeSize = 8,
+            insets = { left = 1, right = 1, top = 1, bottom = 1 },
+        })
+        box:SetBackdropColor(0.05, 0.05, 0.06, 0.95)
+        box:SetBackdropBorderColor(0.55, 0.46, 0.24, 0.9)
+    end
+    box:SetScript("OnEditFocusGained", function(self)
+        self.savedText = self:GetText()
+        self:HighlightText()
+    end)
+    box:SetScript("OnEscapePressed", function(self)
+        if self.savedText then
+            self:SetText(self.savedText)
+        end
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEditFocusLost", function(self)
+        local val = tonumber(self:GetText())
+        if onCommit then
+            onCommit(self, val)
+        end
+    end)
+    box:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Craft Quantity", 1, 0.82, 0)
+        GameTooltip:AddLine("Click and type how many to craft (e.g. 10).", 0.9, 0.9, 0.9, true)
+        GameTooltip:Show()
+    end)
+    box:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+    return box
+end
+
 -- Acquire or create a row frame for the queued recipes list
 local function GetQueueRow(parent, index)
     local row = queueRowPool[index]
@@ -142,17 +193,19 @@ local function GetQueueRow(parent, index)
     end)
     row.plusBtn:SetPoint("RIGHT", row.removeBtn, "LEFT", -2, 0)
 
-    row.qtyText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.qtyText:SetWidth(22)
-    row.qtyText:SetJustifyH("CENTER")
-    row.qtyText:SetPoint("RIGHT", row.plusBtn, "LEFT", -1, 0)
+    row.qtyBox = CreateQtyBox(row, 28, 18, function(self, val)
+        if self.recipeKey and val ~= nil then
+            FCH.SetRecipeQty(self.recipeKey, val)
+        end
+    end)
+    row.qtyBox:SetPoint("RIGHT", row.plusBtn, "LEFT", -2, 0)
 
     row.minusBtn = CreateMiniButton(row, 18, 18, "-", function(self)
         if self.recipeKey then
             FCH.AdjustRecipeQty(self.recipeKey, -1)
         end
     end)
-    row.minusBtn:SetPoint("RIGHT", row.qtyText, "LEFT", -1, 0)
+    row.minusBtn:SetPoint("RIGHT", row.qtyBox, "LEFT", -2, 0)
 
     row.nameBtn = CreateFrame("Button", nil, row)
     row.nameBtn:SetPoint("LEFT", row.icon, "RIGHT", 5, 0)
@@ -253,7 +306,11 @@ local function GetReagentRow(parent, index)
         else
             GameTooltip:AddDoubleLine("Need to Buy:", "0 (Ready!)", 0.3, 1, 0.4, 0.3, 1, 0.4)
         end
-        if FCH.Market and data.unitPrice then
+        if data.isVendor then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Sold by standard crafting vendors", 0.45, 0.85, 1)
+            GameTooltip:AddLine("Excluded from AH scans & totals.", 0.65, 0.65, 0.65)
+        elseif FCH.Market and data.unitPrice then
             GameTooltip:AddLine(" ")
             local srcLabel = (data.priceSource == "scan") and "AH scan" or "Auctionator"
             GameTooltip:AddDoubleLine("Unit Price (" .. srcLabel .. "):", FCH.Market.FormatMoney(data.unitPrice), 0.9, 0.85, 0.65, 1, 1, 1)
@@ -295,7 +352,9 @@ local function GetReagentRow(parent, index)
             end
         end
         GameTooltip:AddLine(" ")
-        if FCH.Market and FCH.Market.CanScanAH() and data.itemID then
+        if data.isVendor then
+            GameTooltip:AddLine("Buy from trade goods / profession vendor", 0.45, 0.85, 1)
+        elseif FCH.Market and FCH.Market.CanScanAH() and data.itemID then
             GameTooltip:AddLine("Click to search on Auction House", 0.4, 0.85, 1)
         end
         if data.link then
@@ -317,8 +376,8 @@ local function GetReagentRow(parent, index)
     row:SetScript("OnClick", function(self)
         if IsModifiedClick("CHATLINK") and self.data and self.data.link then
             ChatEdit_InsertLink(self.data.link)
-        elseif FCH.Market and FCH.Market.CanScanAH() and self.data and self.data.itemID then
-            FCH.Market.SearchItem(self.data.itemID, self.data.missing)
+        elseif self.data and not self.data.isVendor and FCH.Market and FCH.Market.CanScanAH() and self.data.itemID then
+            FCH.Market.SearchItem(self.data.itemID, self.data.missing, self.data.name)
         end
     end)
 
@@ -341,17 +400,32 @@ function FCH.RefreshPanel()
     local selected = FCH.ReadSelectedRecipe and FCH.ReadSelectedRecipe() or nil
     if panel.selectedBar then
         if selected then
+            local queuedEntry = FCH.GetQueuedRecipe(selected.key)
             panel.selectedCheck:Enable()
-            panel.selectedCheck:SetChecked(FCH.IsRecipeQueued(selected.key))
+            panel.selectedCheck:SetChecked(queuedEntry ~= nil)
             panel.selectedCheck.recipe = selected
             panel.selectedLabel:SetText(selected.name or "Selected Recipe")
             panel.selectedLabel:SetTextColor(1, 0.88, 0.45)
+            if panel.selectedQtyBox then
+                panel.selectedQtyBox:Enable()
+                panel.selectedQtyBox.recipe = selected
+                if not panel.selectedQtyBox:HasFocus() then
+                    panel.selectedQtyBox:SetText(tostring(queuedEntry and queuedEntry.qty or 1))
+                end
+            end
         else
             panel.selectedCheck:Disable()
             panel.selectedCheck:SetChecked(false)
             panel.selectedCheck.recipe = nil
             panel.selectedLabel:SetText("Click a recipe to add it")
             panel.selectedLabel:SetTextColor(0.6, 0.6, 0.6)
+            if panel.selectedQtyBox then
+                panel.selectedQtyBox:Disable()
+                panel.selectedQtyBox.recipe = nil
+                if not panel.selectedQtyBox:HasFocus() then
+                    panel.selectedQtyBox:SetText("1")
+                end
+            end
         end
     end
 
@@ -372,7 +446,10 @@ function FCH.RefreshPanel()
 
         row.icon:SetTexture(entry.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
         row.nameText:SetText(entry.name or "Unknown")
-        row.qtyText:SetText(tostring(entry.qty or 1))
+        row.qtyBox.recipeKey = entry.key
+        if not row.qtyBox:HasFocus() then
+            row.qtyBox:SetText(tostring(entry.qty or 1))
+        end
         row.nameBtn.entry = entry
         row.minusBtn.recipeKey = entry.key
         row.plusBtn.recipeKey = entry.key
@@ -463,11 +540,16 @@ function FCH.RefreshPanel()
             local haveStr = (FCH.db.includeBank and data.bank and data.bank > 0)
                 and (data.bags .. "+" .. data.bank .. "b/" .. data.required)
                 or (data.have .. "/" .. data.required)
-            if data.swappedFrom then
+            if data.isVendor then
+                row.nameText:SetTextColor(0.65, 0.88, 1)
+                row.statusText:SetText("|cffff6b57Buy " .. data.missing .. "|r")
+                row.subText:SetText(haveStr .. " · |cff66d9ffVendor|r")
+                row.bg:SetColorTexture(0.12, 0.28, 0.42, 0.14)
+            elseif data.swappedFrom then
                 row.nameText:SetTextColor(0.45, 1, 0.6)
                 row.statusText:SetText("|cffff6b57Buy " .. data.missing .. "|r")
                 local costStr = (data.totalCost and FCH.Market) and (" · " .. FCH.Market.FormatMoney(data.totalCost)) or ""
-                row.subText:SetText("|cff4dff6b< Craft|r" .. costStr)
+                row.subText:SetText(haveStr .. " |cff4dff6b<C|r" .. costStr)
                 row.bg:SetColorTexture(0.15, 0.45, 0.2, 0.12)
             else
                 row.nameText:SetTextColor(1, 0.92, 0.72)
@@ -480,9 +562,12 @@ function FCH.RefreshPanel()
                 row.bg:SetColorTexture(1, 1, 1, (i % 2 == 0) and 0.03 or 0.0)
             end
         else
+            local haveStr = (FCH.db.includeBank and data.bank and data.bank > 0)
+                and (data.bags .. "+" .. data.bank .. "b/" .. data.required)
+                or (data.have .. "/" .. data.required)
             row.nameText:SetTextColor(0.55, 0.95, 0.62)
             row.statusText:SetText("|cff4dff6bReady|r")
-            row.subText:SetText(data.have .. "/" .. data.required)
+            row.subText:SetText(haveStr)
             row.bg:SetColorTexture(0.1, 0.5, 0.15, 0.08)
         end
 
@@ -553,12 +638,32 @@ local function CreatePanel()
             self:SetChecked(false)
             return
         end
-        FCH.SetRecipeQueued(recipe, self:GetChecked() and true or false)
+        local checked = self:GetChecked() and true or false
+        local desiredQty = panel.selectedQtyBox and tonumber(panel.selectedQtyBox:GetText()) or 1
+        if not desiredQty or desiredQty < 1 then desiredQty = 1 end
+        FCH.SetRecipeQueued(recipe, checked, desiredQty)
     end)
+
+    panel.selectedQtyBox = CreateQtyBox(panel.selectedBar, 32, 18, function(self, val)
+        local recipe = self.recipe
+        if not recipe then return end
+        if val and val > 0 then
+            if FCH.IsRecipeQueued(recipe.key) then
+                FCH.SetRecipeQty(recipe.key, val)
+            else
+                -- Typing a quantity automatically checks & queues the recipe
+                FCH.SetRecipeQueued(recipe, true, val)
+            end
+        elseif val == 0 and FCH.IsRecipeQueued(recipe.key) then
+            FCH.SetRecipeQueued(recipe, false)
+        end
+    end)
+    panel.selectedQtyBox:SetPoint("RIGHT", -4, 0)
+    panel.selectedQtyBox:SetText("1")
 
     panel.selectedLabel = panel.selectedBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     panel.selectedLabel:SetPoint("LEFT", panel.selectedCheck, "RIGHT", 3, 0)
-    panel.selectedLabel:SetPoint("RIGHT", -6, 0)
+    panel.selectedLabel:SetPoint("RIGHT", panel.selectedQtyBox, "LEFT", -5, 0)
     panel.selectedLabel:SetJustifyH("LEFT")
     panel.selectedLabel:SetWordWrap(false)
     panel.selectedLabel:SetText("Click a recipe to add it")
@@ -933,29 +1038,37 @@ function FCH.UpdateCraftCheckboxes()
     end
 end
 
--- Add a compact toggle button on the top-right of the crafting window
-local function EnsureToggleButton(parent, existingBtn)
-    if existingBtn then return existingBtn end
-    local btn = CreateMiniButton(parent, 52, 20, "List", function()
+-- Add a prominent "Crafting Helper" toggle button on the top-right title bar of the crafting window
+-- (matching the Auction House button so it's always visible above NineSlice / TitleContainer artwork).
+local function EnsureToggleButton(frame, existingBtn)
+    if existingBtn then
+        existingBtn:Show()
+        return existingBtn
+    end
+    local host = frame.TitleContainer or frame
+    local btn = CreateFrame("Button", nil, host, "UIPanelButtonTemplate")
+    btn:SetSize(106, 20)
+    if frame.CloseButton then
+        btn:SetPoint("RIGHT", frame.CloseButton, "LEFT", -4, 0)
+        btn:SetFrameLevel((frame.CloseButton:GetFrameLevel() or 500) + 5)
+    else
+        btn:SetPoint("TOPRIGHT", host, "TOPRIGHT", -28, -2)
+        btn:SetFrameLevel((frame:GetFrameLevel() or 100) + 40)
+    end
+    btn:SetText("Crafting Helper")
+    btn:SetScript("OnClick", function()
         FCH.TogglePanel()
     end)
-    btn:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -34, -3)
-    btn:SetFrameLevel(parent:GetFrameLevel() + 40)
     btn:SetScript("OnEnter", function(self)
-        if self.SetBackdropColor then
-            self:SetBackdropColor(0.32, 0.27, 0.18, 1)
-        end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Crafting Helper", 1, 0.82, 0)
-        GameTooltip:AddLine("Toggle the shopping list & totals window.", 0.9, 0.9, 0.9)
+        GameTooltip:AddLine("Forever Crafting Helper", 1, 0.82, 0)
+        GameTooltip:AddLine("Show or hide your crafting shopping list panel.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
-    btn:SetScript("OnLeave", function(self)
-        if self.SetBackdropColor then
-            self:SetBackdropColor(0.18, 0.16, 0.12, 0.95)
-        end
+    btn:SetScript("OnLeave", function()
         GameTooltip:Hide()
     end)
+    btn:Show()
     return btn
 end
 
@@ -1171,7 +1284,61 @@ function FCH.OnCraftingWindowClose(system)
     userClosedPanel = false
 end
 
+local ahToggleBtn
+
+local function PositionAHToggleButton()
+    if not ahToggleBtn or not AuctionHouseFrame then return end
+    local ah = AuctionHouseFrame
+    ahToggleBtn:ClearAllPoints()
+    local fwcBtn = _G.FWC_AuctionToggleBtn
+    if fwcBtn and fwcBtn:IsShown() then
+        ahToggleBtn:SetPoint("RIGHT", fwcBtn, "LEFT", -4, 0)
+        ahToggleBtn:SetFrameLevel((fwcBtn:GetFrameLevel() or 500) + 1)
+    elseif ah.CloseButton then
+        ahToggleBtn:SetPoint("RIGHT", ah.CloseButton, "LEFT", -4, 0)
+        ahToggleBtn:SetFrameLevel((ah.CloseButton:GetFrameLevel() or 500) + 5)
+    else
+        ahToggleBtn:SetPoint("TOPRIGHT", ah.TitleContainer or ah, "TOPRIGHT", -28, -2)
+        ahToggleBtn:SetFrameLevel(520)
+    end
+end
+
+local function EnsureAHToggleButton()
+    if not AuctionHouseFrame then return nil end
+    if ahToggleBtn then
+        PositionAHToggleButton()
+        ahToggleBtn:Show()
+        return ahToggleBtn
+    end
+    local ah = AuctionHouseFrame
+    local parent = ah.TitleContainer or ah
+    local btn = CreateFrame("Button", "FCH_AuctionToggleBtn", parent, "UIPanelButtonTemplate")
+    btn:SetSize(106, 20)
+    btn:SetText("Crafting Helper")
+    btn:SetScript("OnClick", function()
+        FCH.TogglePanel()
+    end)
+    btn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Forever Crafting Helper", 1, 0.82, 0)
+        GameTooltip:AddLine("Show or hide your crafting shopping list panel.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+    ahToggleBtn = btn
+    PositionAHToggleButton()
+    btn:Show()
+    return btn
+end
+
 function FCH.OnAuctionHouseShow()
+    EnsureAHToggleButton()
+    -- Re-check anchor on the next frame in case Writs & Crates creates its button right after us
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, PositionAHToggleButton)
+    end
     if panel and #FCH.GetQueuedList() > 0 then
         panel:Show()
         FCH.RefreshPanel()
@@ -1185,6 +1352,9 @@ end
 function FCH.InitUI()
     CreatePanel()
     FCH.HookCraftingFrames()
+    if AuctionHouseFrame then
+        EnsureAHToggleButton()
+    end
     FCH.RegisterCallback(function()
         FCH.UpdateProfessionsCheckboxes()
         FCH.UpdateTradeSkillCheckboxes()

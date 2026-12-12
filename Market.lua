@@ -7,6 +7,84 @@ local ADDON_NAME, FCH = ...
 local Market = {}
 FCH.Market = Market
 
+-- Standard crafting supplies sold by NPC trade goods / profession vendors.
+-- These are excluded from AH scans, AH searches, and Est. AH Total so vendor gouge prices never mislead.
+Market.VENDOR_ITEMS = {
+    -- Tailoring threads & dyes
+    [2320]  = "Coarse Thread",
+    [2321]  = "Fine Thread",
+    [4291]  = "Silken Thread",
+    [8343]  = "Heavy Silken Thread",
+    [14341] = "Rune Thread",
+    [2324]  = "Bleach",
+    [2325]  = "Black Dye",
+    [2604]  = "Red Dye",
+    [2605]  = "Green Dye",
+    [4340]  = "Gray Dye",
+    [4341]  = "Yellow Dye",
+    [4342]  = "Purple Dye",
+    [6260]  = "Blue Dye",
+    [6261]  = "Cerulean Dye",
+    [10290] = "Pink Dye",
+    -- Blacksmithing / Smelting / Engineering vendor supplies
+    [3857]  = "Coal",
+    [2880]  = "Weak Flux",
+    [3466]  = "Strong Flux",
+    [18567] = "Elemental Flux",
+    [4470]  = "Simple Wood",
+    [11291] = "Star Wood",
+    [4399]  = "Wooden Stock",
+    [4400]  = "Heavy Stock",
+    -- Leatherworking
+    [4289]  = "Salt",
+    -- Alchemy vials
+    [3371]  = "Empty Vial",
+    [3372]  = "Leaded Vial",
+    [8925]  = "Crystal Vial",
+    [18256] = "Imbued Vial",
+    -- Cooking spices & water
+    [159]   = "Refreshing Spring Water",
+    [2678]  = "Mild Spices",
+    [2692]  = "Hot Spices",
+    [3713]  = "Soothing Spices",
+    -- Enchanting rods (vendor base rods)
+    [6217]  = "Copper Rod",
+    [6338]  = "Silver Rod",
+    [11128] = "Golden Rod",
+    [11144] = "Truesilver Rod",
+    [16206] = "Arcanite Rod",
+    -- Inscription / Misc
+    [10648] = "Blank Parchment",
+}
+
+Market.VENDOR_BY_NAME = {}
+for id, vName in pairs(Market.VENDOR_ITEMS) do
+    Market.VENDOR_BY_NAME[vName:lower()] = id
+end
+
+function Market.IsVendorItem(itemID, name)
+    if itemID and Market.VENDOR_ITEMS[itemID] then
+        return true
+    end
+    if name and Market.VENDOR_BY_NAME[name:lower()] then
+        return true
+    end
+    return false
+end
+
+-- Check whether the current character knows how to craft the given itemID/name
+function Market.KnowsCraft(itemID, name)
+    local known = FCH.charDB and FCH.charDB.knownCrafts
+    if not known then return false end
+    if itemID and known[itemID] then
+        return true
+    end
+    if name and known[name:lower()] then
+        return true
+    end
+    return false
+end
+
 -- General crafting conversion table:
 -- key = crafted itemID
 -- outputQty = how many of crafted itemID one craft produces
@@ -54,6 +132,18 @@ Market.CRAFT_RECIPES = {
     [11371] = { name = "Dark Iron Bar", outputQty = 1, prof = "Smelting",
         ingredients = { { itemID = 11370, name = "Dark Iron Ore",  count = 8 } } },
 
+    -- ===================== BLACKSMITHING (Grinding Stones) =====================
+    [3470] = { name = "Rough Grinding Stone",   outputQty = 1, prof = "Blacksmithing",
+        ingredients = { { itemID = 2835,  name = "Rough Stone",  count = 2 } } },
+    [3478] = { name = "Coarse Grinding Stone",  outputQty = 1, prof = "Blacksmithing",
+        ingredients = { { itemID = 2836,  name = "Coarse Stone", count = 2 } } },
+    [3486] = { name = "Heavy Grinding Stone",   outputQty = 1, prof = "Blacksmithing",
+        ingredients = { { itemID = 2838,  name = "Heavy Stone",  count = 3 } } },
+    [7966] = { name = "Solid Grinding Stone",   outputQty = 1, prof = "Blacksmithing",
+        ingredients = { { itemID = 7912,  name = "Solid Stone",  count = 4 } } },
+    [12644] = { name = "Dense Grinding Stone",  outputQty = 1, prof = "Blacksmithing",
+        ingredients = { { itemID = 12365, name = "Dense Stone",  count = 4 } } },
+
     -- ===================== ENGINEERING PARTS =====================
     [4357] = { name = "Rough Blasting Powder",   outputQty = 1, prof = "Engineering",
         ingredients = { { itemID = 2835,  name = "Rough Stone",  count = 1 } } },
@@ -71,6 +161,11 @@ Market.CRAFT_RECIPES = {
         ingredients = {
             { itemID = 2840, name = "Copper Bar", count = 2 },
             { itemID = 2880, name = "Weak Flux",  count = 1 },
+        } },
+    [7191] = { name = "Fused Wiring",            outputQty = 1, prof = "Engineering",
+        ingredients = {
+            { itemID = 2840, name = "Copper Bar",             count = 3 },
+            { itemID = 4364, name = "Coarse Blasting Powder", count = 2 },
         } },
     [4363] = { name = "Copper Modulator",        outputQty = 1, prof = "Engineering",
         ingredients = {
@@ -177,6 +272,12 @@ for id, rec in pairs(Market.CRAFT_RECIPES) do
 end
 
 function Market.GetCraftRecipe(itemID, name)
+    -- 1. Prefer live scanned schematics from the character's open/visited profession windows
+    local schematics = FCH.charDB and FCH.charDB.knownSchematics
+    if schematics and itemID and schematics[itemID] then
+        return itemID, schematics[itemID]
+    end
+    -- 2. Fallback to static Classic/Forever baseline recipes
     if itemID and Market.CRAFT_RECIPES[itemID] then
         return itemID, Market.CRAFT_RECIPES[itemID]
     end
@@ -196,10 +297,13 @@ function Market.CollectSubItemIDs(itemID, name, addFn, visited, depth)
     visited = visited or {}
     local recID, rec = Market.GetCraftRecipe(itemID, name)
     if not recID or not rec or visited[recID] then return end
+    if not Market.KnowsCraft(recID, rec.name) then return end
     visited[recID] = true
     for _, ing in ipairs(rec.ingredients) do
-        addFn(ing.itemID)
-        Market.CollectSubItemIDs(ing.itemID, ing.name, addFn, visited, depth + 1)
+        if not Market.IsVendorItem(ing.itemID, ing.name) then
+            addFn(ing.itemID, ing.name)
+            Market.CollectSubItemIDs(ing.itemID, ing.name, addFn, visited, depth + 1)
+        end
     end
 end
 
@@ -284,8 +388,22 @@ function Market.EvaluateBestUnitCost(itemID, name, visited, depth)
         return result
     end
 
+    -- Never expand vendor supplies
+    if Market.IsVendorItem(itemID, name) then
+        result.isVendor = true
+        result.unitCost = nil
+        return result
+    end
+
     local recID, rec = Market.GetCraftRecipe(itemID, name)
     if not recID or not rec or visited[recID] then
+        return result
+    end
+
+    -- Only expand sub-ingredients if the character actually knows how to craft this intermediate
+    if not Market.KnowsCraft(recID, rec.name) then
+        result.unlearnedCraft = true
+        result.recipe = rec
         return result
     end
 
@@ -295,17 +413,23 @@ function Market.EvaluateBestUnitCost(itemID, name, visited, depth)
 
     local totalIngCost = 0
     local allPriced = true
+    local hasNonVendorIng = false
     for _, ing in ipairs(rec.ingredients) do
-        local sub = Market.EvaluateBestUnitCost(ing.itemID, ing.name, nextVisited, depth + 1)
-        if sub.unitCost then
-            totalIngCost = totalIngCost + (sub.unitCost * ing.count)
+        if Market.IsVendorItem(ing.itemID, ing.name) then
+            -- Vendor supplies don't have an AH cost; keep evaluating the rest of the recipe
         else
-            allPriced = false
-            break
+            hasNonVendorIng = true
+            local sub = Market.EvaluateBestUnitCost(ing.itemID, ing.name, nextVisited, depth + 1)
+            if sub.unitCost then
+                totalIngCost = totalIngCost + (sub.unitCost * ing.count)
+            else
+                allPriced = false
+                break
+            end
         end
     end
 
-    if allPriced then
+    if allPriced and hasNonVendorIng then
         local craftUnit = totalIngCost / (rec.outputQty or 1)
         result.recipe = rec
         result.recipeID = recID
@@ -339,8 +463,12 @@ local function TryApplyBuyQuantity()
 end
 
 -- Switch AH to the Buy tab, search a single item, and queue its needed quantity for auto-fill
-function Market.SearchItem(itemID, wantedQty)
+function Market.SearchItem(itemID, wantedQty, name)
     if not itemID or not Market.CanScanAH() then
+        return false
+    end
+    if Market.IsVendorItem(itemID, name) then
+        print("|cffffd100Forever Crafting Helper:|r " .. (name or "That item") .. " is sold by standard crafting vendors — skipped AH search.")
         return false
     end
     if C_AuctionHouse.IsThrottledMessageSystemReady then
@@ -461,17 +589,20 @@ function Market.StartScan()
     local seen = {}
     local queue = {}
 
-    local function addID(id)
-        if type(id) == "number" and id > 0 and not seen[id] then
+    local function addID(id, name)
+        if type(id) == "number" and id > 0 and not seen[id] and not Market.IsVendorItem(id, name) then
             seen[id] = true
             table.insert(queue, id)
         end
     end
 
     for _, row in ipairs(rawRows) do
-        if row.missing > 0 then
-            addID(row.itemID)
-            Market.CollectSubItemIDs(row.itemID, row.name, addID)
+        if row.missing > 0 and not Market.IsVendorItem(row.itemID, row.name) then
+            addID(row.itemID, row.name)
+            -- Only scan sub-ingredients for recipes the character actually knows
+            if Market.KnowsCraft(row.itemID, row.name) then
+                Market.CollectSubItemIDs(row.itemID, row.name, addID)
+            end
         end
     end
 
